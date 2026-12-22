@@ -1,6 +1,7 @@
 import { withBase } from './basePath';
 import { cropFileName } from './coverCrop';
 import { fetchJson, fetchText, fileExists, fileUrl } from './fileServer';
+import type { DeckSort } from './deckSort';
 
 /** Raw shapes of the JSON files in content/ on the file server. */
 export type DeckJson = {
@@ -12,9 +13,11 @@ export type DeckJson = {
   crop?: { x: number; y: number; size: number } | null;
   /**
    * Card id of the deck's boss monster. Optional: a deck without it has no boss (it isn't shown
-   * as one on the home page and gets no boss-based tags).
+   * in the home page's boss row).
    */
   boss?: string;
+  /** The kinds of special cards the deck plays ("ritual", "spellform", "synchro", "xyz", "fusion", "link"), see ./deckProfile */
+  deck_content?: string[];
 };
 export type UpdateJson = { id: string; date: string; title: string };
 
@@ -163,14 +166,15 @@ export async function getDecks(): Promise<Deck[]> {
 export type DeckLink = { id: string; title: string };
 
 /**
- * The decks before and after a deck in the Decks page's order (newest first, then by title), for
- * the deck page's previous / next links. Cheap: no covers are looked up.
+ * The decks before and after a deck in the Decks page's order, for the deck page's previous / next
+ * links: newest first (then by title), or A–Z when that's the sort chosen on the Decks page.
+ * Cheap: no covers are looked up.
  */
-export async function deckNeighbours(id: string): Promise<{ prev: DeckLink | null; next: DeckLink | null }> {
+export async function deckNeighbours(id: string, sort: DeckSort = 'newest'): Promise<{ prev: DeckLink | null; next: DeckLink | null }> {
   const { decks, updates } = await readReleased();
   const dateByUpdate = new Map(updates.map((u) => [String(u.id), parseDate(u.date ?? '')]));
   const ts = (d: DeckJson) => dateByUpdate.get(String(d.update_id ?? '')) ?? 0;
-  const sorted = [...decks].sort((a, b) => ts(b) - ts(a) || a.title.localeCompare(b.title));
+  const sorted = [...decks].sort((a, b) => (sort === 'az' ? 0 : ts(b) - ts(a)) || a.title.localeCompare(b.title));
   const i = sorted.findIndex((d) => d.id === id);
   const link = (d: DeckJson | undefined) => (d ? { id: d.id, title: d.title } : null);
   return i < 0 ? { prev: null, next: null } : { prev: link(sorted[i - 1]), next: link(sorted[i + 1]) };

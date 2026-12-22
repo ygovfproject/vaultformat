@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import PhilosophyView from '../PhilosophyView';
 import type { Boss } from '../home/HomeBlocks';
 import PageLoading from './PageLoading';
@@ -31,6 +31,41 @@ export default function HomePage() {
     };
   }, []);
 
+  // "Show other bosses": a new random pick, swapped in once its card images are in (no blank cards)
+  const [shuffling, setShuffling] = useState(false);
+  const shuffleBosses = useCallback(async () => {
+    if (!bosses || shuffling) return;
+    setShuffling(true);
+    try {
+      const next = await getBossCards(6, bosses.map((b) => b.deckId));
+      await Promise.all(
+        next.map(
+          (b) =>
+            new Promise<void>((done) => {
+              const img = new Image();
+              img.onload = img.onerror = () => done();
+              img.src = b.image;
+            }),
+        ),
+      );
+      setBosses(next);
+    } catch {
+      // Keep the bosses on screen
+    } finally {
+      setShuffling(false);
+    }
+  }, [bosses, shuffling]);
+
   if (markdown === null) return <PageLoading />;
-  return <PhilosophyView markdown={markdown} cards={cards} news={news} bosses={bosses} deckCount={deckCount} />;
+  return (
+    <PhilosophyView
+      markdown={markdown}
+      cards={cards}
+      news={news}
+      bosses={bosses}
+      onShuffleBosses={shuffleBosses}
+      shufflingBosses={shuffling}
+      deckCount={deckCount}
+    />
+  );
 }

@@ -24,6 +24,8 @@ export default function PhilosophyView({
   cards = null,
   news = null,
   bosses = null,
+  onShuffleBosses,
+  shufflingBosses = false,
   deckCount = null,
 }: {
   markdown: string;
@@ -31,6 +33,9 @@ export default function PhilosophyView({
   news?: UpdateNews | null;
   /** null while loading */
   bosses?: Boss[] | null;
+  /** "Show other bosses" button; no button without it */
+  onShuffleBosses?: () => void;
+  shufflingBosses?: boolean;
   deckCount?: number | null;
 }) {
   const page = useMemo(() => splitMarkdown(markdown), [markdown]);
@@ -52,7 +57,7 @@ export default function PhilosophyView({
       <Hero title={page.title || 'Yu-Gi-Oh! with premade decks'} intro={page.intro} cards={cards} />
       {plan.map(({ s, sub, kind, bg }, i) => {
         if (kind === 'boss') {
-          return <BossBlock key={s.id} section={s} bosses={bosses} prevColor={plan[i - 1]?.bg ?? dmf.bg} nextColor={plan[i + 1]?.bg ?? ctaBg} />;
+          return <BossBlock key={s.id} section={s} bosses={bosses} onShuffle={onShuffleBosses} shuffling={shufflingBosses} prevColor={plan[i - 1]?.bg ?? dmf.bg} nextColor={plan[i + 1]?.bg ?? ctaBg} />;
         }
         if (kind === 'columns') return <ColumnsBlock key={s.id} section={s} intro={sub.intro} items={sub.items} bg={bg} />;
         return <TextBlock key={s.id} section={s} bg={bg} />;

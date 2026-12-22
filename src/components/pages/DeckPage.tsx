@@ -10,6 +10,7 @@ import NotFoundView from '../NotFoundView';
 import PageLoading from './PageLoading';
 import { useContent } from './useContent';
 import { getDeckList } from '@/lib/decklist';
+import { readDeckSort } from '@/lib/deckSort';
 import { readDecksJson, type DeckJson } from '@/lib/content';
 import { pickRandomCards } from '@/lib/cards';
 import { closest } from '@/lib/fuzzy';
@@ -56,7 +57,8 @@ function DeckNotFound({ id }: { id: string }) {
 /** One deck: /deck/?d=<deck id>, loaded from the file server. */
 export default function DeckPage() {
   const id = useSearchParams().get('d') ?? '';
-  const deck = useContent(() => getDeckList(id).then((d) => ({ d })), [id]);
+  // Previous / next follow the sort chosen on the Decks page (Newest or A–Z)
+  const deck = useContent(() => getDeckList(id, readDeckSort()).then((d) => ({ d })), [id]);
 
   // The static page's title is "Deck"; once the deck is in, the tab shows its name
   useEffect(() => {

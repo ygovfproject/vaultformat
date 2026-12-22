@@ -24,7 +24,7 @@ npm run preview    # serve out/ on http://localhost:4173
 - **Loading screen:** on the first visit a loading screen covers the page (the header stays visible) until its content is in. When moving between pages inside the site the page changes right away, and the screen only fades in if the new page takes longer than 0.15 s to load. Once shown it stays up at least 0.3 s, so it never just flickers.
 - **What a page waits for:** only what it needs to show itself.
   - Home page: `philosophy.md`. The hero cards start face-down and flip up as soon as the card list and their images are in; with no decks there are no cards. The boss row and the update note appear when they're loaded.
-  - Decks: the deck list. Each tile's tags (Ritual, Fusion, Synchro, Xyz, Link, Spellform: shown when the deck plays 3 or more such cards, or when its boss is one; plus Main engine, listed first, when the boss is a Main Deck monster) fill in as the card texts load; the tag filters appear once all are in.
+  - Decks: the deck list. Each tile's tags (Ritual, Spellform, Fusion, Synchro, Xyz, Link, always in that order) come from the deck's `deck_content` in `decks.json`; the tag filters show every tag at least one deck has.
   - Deck page and Errata: the deck lists. Card images load as they appear; card texts load in the background (a card opened early says "Loading card text…").
 - **File server down:** visitors land on the 500 page ("The deck slipped") with a **Try again** button that reloads the page they were on.
 - **Deck page address:** `/deck/?d=<deck_id>` (the static site can't have one page per deck, since decks are only known on the file server).
@@ -70,7 +70,7 @@ Pages with nothing to show yet say so instead of showing an empty page: Decks an
 
 **Update notes (`content/updates/<id>.md`):** `[decks]` becomes the update's decks (small chips, each linking to the deck), `[n]` the number of them.
 
-**Deck boss (`boss` in `decks.json`, optional):** the card id of the deck's boss monster, shown in the home page's boss row and used for the deck's tags. The boss comes only from this field: a deck without it has no boss (the cover card is not used instead).
+**Deck boss (`boss` in `decks.json`, optional):** the card id of the deck's boss monster, shown in the home page's boss row. The boss comes only from this field: a deck without it has no boss (the cover card is not used instead).
 
 **Rules PDF:** the Rules page's **Download rules** button turns `rulings.md` into a PDF in the browser, named `Vault_Format_rules_<version>.pdf` from the `Version 1.0` line. Change that line when the rules change.
 

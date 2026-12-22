@@ -25,8 +25,17 @@ const SHOW_AFTER_MS = 150;
 /** Keep the screen up at least this long once shown, so it never just flickers. */
 const MIN_SHOWN_MS = 300;
 
-type Ctx = { register: () => () => void };
-const LoadingCtx = createContext<Ctx>({ register: () => () => {} });
+type Ctx = { register: () => () => void; arrived: () => void };
+const LoadingCtx = createContext<Ctx>({ register: () => () => {}, arrived: () => {} });
+
+/**
+ * A page calls this when it starts showing new content (see useContent): the page change is over.
+ * Needed for changes where only the query changes (/deck/?d=a -> ?d=b): the pathname stays the
+ * same, and content that's already cached is in before <PageLoading /> could ever register.
+ */
+export function usePageArrived(): () => void {
+  return useContext(LoadingCtx).arrived;
+}
 
 /** Call while a page is loading its content; the loading screen stays up until it unmounts. */
 export function useLoadingScreen() {
@@ -67,6 +76,7 @@ export default function LoadingScreen({ children }: { children: React.ReactNode 
     setNavigating(false);
     return () => setLoaders((n) => n - 1);
   }, []);
+  const arrived = useCallback(() => setNavigating(false), []);
 
   // A new page is on screen: the navigation is over (its <PageLoading /> already registered if it loads)
   useEffect(() => {
@@ -108,7 +118,7 @@ export default function LoadingScreen({ children }: { children: React.ReactNode 
   }, []);
 
   return (
-    <LoadingCtx.Provider value={{ register }}>
+    <LoadingCtx.Provider value={{ register, arrived }}>
       {children}
       <Box
         aria-hidden={!visible}

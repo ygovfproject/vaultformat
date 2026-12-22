@@ -4,6 +4,8 @@ import NextLink from 'next/link';
 import Box from '@mui/material/Box';
 import Container from '@mui/material/Container';
 import Typography from '@mui/material/Typography';
+import ButtonBase from '@mui/material/ButtonBase';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import type { SvgIconComponent } from '@mui/icons-material';
 import StyleIcon from '@mui/icons-material/Style';
 import AcUnitIcon from '@mui/icons-material/AcUnit';
@@ -15,6 +17,10 @@ import { canHover, dmf, easeOut, fonts, size } from '@/theme';
 import type { MdSection } from '@/lib/sections';
 import { Title, NotchButton, PixelEdge } from '../Decor';
 import Markdown from '../Markdown';
+import { keyframes } from '@emotion/react';
+
+/** The "Show other bosses" arrow, turning while the new pick loads. */
+const turn = keyframes`from { transform: rotate(0deg); } to { transform: rotate(360deg); }`;
 
 /** One vertical spacing for every block on the page, so the rhythm down the page is even. */
 export const BLOCK_PY = 'clamp(64px, 8vw, 112px)';
@@ -152,7 +158,8 @@ function BossCard({ boss }: { boss: Boss }) {
       </Typography>
       <Typography
         className="name"
-        sx={{ mt: 0.25, fontFamily: fonts.display, fontWeight: 700, fontSize: size.ui, lineHeight: 1.25, textDecoration: 'underline', textUnderlineOffset: 3, textDecorationThickness: 1 }}
+        // Room for 3 lines (the longest boss names), so every card in the row ends at the same line
+        sx={{ mt: 0.25, minHeight: '3.75em', fontFamily: fonts.display, fontWeight: 700, fontSize: size.ui, lineHeight: 1.25, textDecoration: 'underline', textUnderlineOffset: 3, textDecorationThickness: 1 }}
       >
         {boss.name}
       </Typography>
@@ -164,16 +171,63 @@ function BossCard({ boss }: { boss: Boss }) {
  * "Every deck has a boss": the page's one bright band, with a row of real boss cards, each
  * linking to its deck. The row scrolls sideways on phones.
  */
-export function BossBlock({ section, bosses, prevColor, nextColor }: { section: MdSection; bosses: Boss[] | null; prevColor: string; nextColor: string }) {
+export function BossBlock({
+  section,
+  bosses,
+  onShuffle,
+  shuffling = false,
+  prevColor,
+  nextColor,
+}: {
+  section: MdSection;
+  bosses: Boss[] | null;
+  /** Show a new random set of bosses */
+  onShuffle?: () => void;
+  shuffling?: boolean;
+  prevColor: string;
+  nextColor: string;
+}) {
   return (
     <Box component="section" id={section.id} sx={{ position: 'relative', overflow: 'clip', scrollMarginTop: 72, py: BLOCK_PY, bgcolor: dmf.ice }}>
       <PixelEdge color={prevColor} flip seed={23} />
       <Container maxWidth="lg">
-        <Box sx={{ maxWidth: 760 }}>
-          <Title variant="h2" component="h2" sx={{ color: dmf.ink, fontSize: H2_SIZE, mb: 3 }}>
-            {section.title}
-          </Title>
-          <Markdown tone="ice">{section.body}</Markdown>
+        {/* Text on the left; the "other bosses" button on the right, level with the text's last line */}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: 4, rowGap: 3 }}>
+          <Box sx={{ maxWidth: 760 }}>
+            <Title variant="h2" component="h2" sx={{ color: dmf.ink, fontSize: H2_SIZE, mb: 3 }}>
+              {section.title}
+            </Title>
+            <Markdown tone="ice">{section.body}</Markdown>
+          </Box>
+          {onShuffle && bosses && bosses.length > 0 && (
+            <ButtonBase
+              onClick={onShuffle}
+              disabled={shuffling}
+              aria-busy={shuffling}
+              sx={{
+                gap: 1,
+                px: 2.5,
+                py: 1.25,
+                border: `2px solid ${dmf.ink}`,
+                color: dmf.ink,
+                fontFamily: fonts.display,
+                fontWeight: 700,
+                fontSize: size.ui,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                transition: `background-color 150ms, color 150ms`,
+                [canHover]: { '&:hover': { bgcolor: dmf.ink, color: dmf.ice } },
+                '&:focus-visible': { outline: `3px solid ${dmf.ink}`, outlineOffset: 3 },
+                '&.Mui-disabled': { color: dmf.ink, opacity: 0.6 },
+                // The arrow turns while the new bosses load
+                '& svg': { animation: shuffling ? `${turn} 700ms linear infinite` : 'none' },
+                '@media (prefers-reduced-motion: reduce)': { '& svg': { animation: 'none' } },
+              }}
+            >
+              <RefreshIcon fontSize="small" />
+              Show other bosses
+            </ButtonBase>
+          )}
         </Box>
         {/* Space for the row is kept while it loads; no row at all if there are no decks */}
         {(bosses === null || bosses.length > 0) && (

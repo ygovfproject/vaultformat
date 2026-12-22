@@ -10,11 +10,12 @@ import ButtonBase from '@mui/material/ButtonBase';
 import { keyframes } from '@emotion/react';
 import { canHover, dmf, easeOut, fonts, size } from '@/theme';
 import type { Deck } from '@/lib/content';
-import { getDeckProfile, DECK_TAGS, TAG_HINTS, type DeckProfile, type DeckTag } from '@/lib/deckProfile';
+import { deckTags, DECK_TAGS, TAG_HINTS, type DeckTag } from '@/lib/deckProfile';
 import { closest } from '@/lib/fuzzy';
+import { readDeckSort, saveDeckSort, type DeckSort } from '@/lib/deckSort';
 import SearchBox from '../SearchBox';
 
-type Sort = 'newest' | 'az';
+type Sort = DeckSort;
 
 // Cut corners (top-right + bottom-left), echoing the notched buttons.
 const CUT = 18;
@@ -28,41 +29,6 @@ const tileIn = keyframes`
 const TILE_STAGGER_MS = 40;
 /** The 13th tile on comes in with the 12th, so a long list doesn't keep the last ones waiting. */
 const TILE_STAGGER_MAX = 12;
-
-/** Skeleton shimmer while the deck tags load (their card texts come in after the page). */
-const shimmer = keyframes`
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-`;
-const skeleton = {
-  display: 'inline-block',
-  verticalAlign: 'middle',
-  background: 'linear-gradient(90deg, rgba(232,238,247,0.08) 25%, rgba(232,238,247,0.2) 50%, rgba(232,238,247,0.08) 75%)',
-  backgroundSize: '200% 100%',
-  animation: `${shimmer} 1.4s linear infinite`,
-  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-} as const;
-
-/** Placeholder for a tile's tag line: two short bars. */
-function TagLineSkeleton() {
-  return (
-    <Box component="span" aria-hidden sx={{ display: 'inline-flex', gap: 1, verticalAlign: 'middle' }}>
-      <Box component="span" sx={{ ...skeleton, width: 64, height: '0.8em' }} />
-      <Box component="span" sx={{ ...skeleton, width: 44, height: '0.8em' }} />
-    </Box>
-  );
-}
-
-/** Placeholder for the tag filter row: a few button-sized blocks. */
-function TagFilterSkeleton() {
-  return (
-    <Box aria-hidden sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-      {[132, 92, 92, 104, 72, 72].map((w, i) => (
-        <Box key={i} sx={{ ...skeleton, width: w, height: 32 }} />
-      ))}
-    </Box>
-  );
-}
 
 /** Shown when a deck has no cover image. */
 function CoverFallback() {
@@ -83,28 +49,7 @@ function CoverFallback() {
   );
 }
 
-/** Tags per deck id; filled in as they load (they need every deck's card texts). */
-function useDeckProfiles(decks: Deck[]) {
-  const [profiles, setProfiles] = useState<Record<string, DeckProfile>>({});
-  const key = decks.map((d) => d.id).join(',');
-  useEffect(() => {
-    let alive = true;
-    for (const deck of decks) {
-      getDeckProfile(deck).then(
-        (p) => alive && setProfiles((all) => ({ ...all, [deck.id]: p })),
-        // Couldn't work them out: no tags, rather than a skeleton that never goes away
-        () => alive && setProfiles((all) => ({ ...all, [deck.id]: { tags: [] } })),
-      );
-    }
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return profiles;
-}
-
-function DeckTile({ deck, profile, now, position }: { deck: Deck; profile?: DeckProfile; now: number | null; position: number }) {
+function DeckTile({ deck, tags, now, position }: { deck: Deck; tags: DeckTag[]; now: number | null; position: number }) {
   // Built pages show the tag as of build time; in the browser it's re-checked against today's date,
   // so it disappears after 30 days even without a rebuild.
   const isNew = now === null ? deck.isNew : deck.newUntil !== null && now < deck.newUntil;
@@ -216,13 +161,12 @@ function DeckTile({ deck, profile, now, position }: { deck: Deck; profile?: Deck
           >
             {deck.title}
           </Typography>
-          {/* Fixed height, so tiles don't shift as the tags load in */}
+          {/* Room for 2 lines of tags, so every tile's title sits at the same height (with no tags too) */}
           <Typography
-            sx={{ mt: 0.5, minHeight: '1.4em', fontFamily: fonts.display, fontWeight: 600, fontSize: size.small, lineHeight: 1.4, color: dmf.ice }}
+            sx={{ mt: 0.5, minHeight: '2.8em', fontFamily: fonts.display, fontWeight: 600, fontSize: size.small, lineHeight: 1.4, color: dmf.ice }}
           >
             {/* Each tag stays whole: a narrow tile wraps between tags, never inside one or after a dot */}
-            {!profile && <TagLineSkeleton />}
-            {profile?.tags.map((t, i) => (
+            {tags.map((t, i) => (
               <Fragment key={t}>
                 {i > 0 && ' '}
                 <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
@@ -238,43 +182,129 @@ function DeckTile({ deck, profile, now, position }: { deck: Deck; profile?: Deck
   );
 }
 
-/** Tag filter: a row of toggles, shown once every deck's tags are in. */
-function TagFilter({ counts, selected, onToggle }: { counts: Record<DeckTag, number>; selected: DeckTag[]; onToggle: (t: DeckTag) => void }) {
+/** A tag in the filter: shown with it ("in"), shown without it ("out"), or not filtered on (absent). */
+type TagState = 'in' | 'out';
+type TagFilters = Partial<Record<DeckTag, TagState>>;
+/**
+ * How the "in" tags combine: OR = any of them, AND = all of them (AND with just one tag = decks with
+ * only that tag). "Out" tags always rule a deck out.
+ */
+type Match = 'or' | 'and';
+
+/** Click order on a tag: off -> in -> out -> off. */
+const NEXT_STATE: Record<'off' | TagState, TagState | undefined> = { off: 'in', in: 'out', out: undefined };
+
+function matches(deckTags: DeckTag[], filters: TagFilters, match: Match): boolean {
+  const ins = DECK_TAGS.filter((t) => filters[t] === 'in');
+  const outs = DECK_TAGS.filter((t) => filters[t] === 'out');
+  if (outs.some((t) => deckTags.includes(t))) return false;
+  if (ins.length === 0) return true;
+  // AND with a single tag: decks of only that kind (e.g. Synchro and nothing else)
+  if (match === 'and' && ins.length === 1) return deckTags.length === 1 && deckTags[0] === ins[0];
+  return match === 'and' ? ins.every((t) => deckTags.includes(t)) : ins.some((t) => deckTags.includes(t));
+}
+
+/** "with Synchro or Xyz and without Link", for the no-results message. */
+function describeFilters(filters: TagFilters, match: Match): string {
+  const ins = DECK_TAGS.filter((t) => filters[t] === 'in');
+  const outs = DECK_TAGS.filter((t) => filters[t] === 'out');
+  const withText = match === 'and' && ins.length === 1 ? `with only ${ins[0]}` : `with ${ins.join(match === 'and' ? ' and ' : ' or ')}`;
+  return [ins.length ? withText : '', outs.length ? `without ${outs.join(' or ')}` : '']
+    .filter(Boolean)
+    .join(' and ');
+}
+
+/** Small two-way switch, styled like the sort toggle. */
+const segmented = {
+  '& .MuiToggleButton-root': {
+    px: 2,
+    fontFamily: fonts.display,
+    fontSize: size.ui,
+    fontWeight: 700,
+    letterSpacing: '0.08em',
+    color: dmf.textMuted,
+    borderColor: 'rgba(232,238,247,0.25)',
+  },
+  // Selected: orange, like every other control
+  '& .Mui-selected': { color: `${dmf.ink} !important`, bgcolor: `${dmf.orange} !important` },
+} as const;
+
+/**
+ * Tag filter: an OR / AND switch, then one button per tag some deck has. Each click moves a tag on:
+ * off -> with it (orange) -> without it (blue, struck through) -> off.
+ */
+function TagFilter({
+  counts,
+  filters,
+  match,
+  onToggle,
+  onMatch,
+}: {
+  counts: Record<DeckTag, number>;
+  filters: TagFilters;
+  match: Match;
+  onToggle: (t: DeckTag) => void;
+  onMatch: (m: Match) => void;
+}) {
   const tags = DECK_TAGS.filter((t) => counts[t] > 0);
   if (tags.length === 0) return null;
   return (
-    <Box role="group" aria-label="Filter by card type" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-      {tags.map((t) => {
-        const on = selected.includes(t);
-        return (
-          <ButtonBase
-            key={t}
-            aria-pressed={on}
-            title={TAG_HINTS[t]}
-            onClick={() => onToggle(t)}
-            sx={{
-              px: 1.5,
-              py: 0.75,
-              gap: 0.75,
-              border: `1px solid ${on ? dmf.orange : 'rgba(232,238,247,0.25)'}`,
-              bgcolor: on ? dmf.orange : 'transparent',
-              color: on ? dmf.ink : dmf.text,
-              fontFamily: fonts.display,
-              fontWeight: 700,
-              fontSize: size.ui,
-              letterSpacing: '0.06em',
-              textTransform: 'uppercase',
-              transition: 'background-color 150ms, border-color 150ms, color 150ms',
-              [canHover]: { '&:hover': on ? { bgcolor: '#ffa565' } : { borderColor: dmf.orange, color: dmf.orange } },
-            }}
-          >
-            {t}
-            <Box component="span" sx={{ fontWeight: 600, opacity: 0.75 }}>
-              {counts[t]}
-            </Box>
-          </ButtonBase>
-        );
-      })}
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+      <ToggleButtonGroup
+        exclusive
+        size="small"
+        value={match}
+        onChange={(_, v: Match | null) => v && onMatch(v)}
+        aria-label="Match decks with any or all of the chosen tags"
+        // Both halves the same width, whichever word is longer
+        sx={{ ...segmented, mr: 1, '& .MuiToggleButton-root': { ...segmented['& .MuiToggleButton-root'], py: 0.5, width: 64 } }}
+      >
+        <ToggleButton value="or" title="Decks with any of the chosen tags">
+          Or
+        </ToggleButton>
+        <ToggleButton value="and" title="Decks with all of the chosen tags (with one tag: decks with only that tag)">
+          And
+        </ToggleButton>
+      </ToggleButtonGroup>
+      <Box role="group" aria-label="Filter by card type" sx={{ display: 'contents' }}>
+        {tags.map((t) => {
+          const state = filters[t];
+          const on = state === 'in';
+          const not = state === 'out';
+          return (
+            <ButtonBase
+              key={t}
+              aria-label={`${t}: ${on ? 'decks with it' : not ? 'decks without it' : 'not filtered'}`}
+              title={`${TAG_HINTS[t]}. Click: with ${t} → without ${t} → off`}
+              onClick={() => onToggle(t)}
+              sx={{
+                px: 1.5,
+                py: 0.75,
+                gap: 0.75,
+                // With: filled orange. Without: filled blue. Off: outlined.
+                border: `1px solid ${on ? dmf.orange : not ? dmf.ice : 'rgba(232,238,247,0.25)'}`,
+                bgcolor: on ? dmf.orange : not ? dmf.ice : 'transparent',
+                color: on || not ? dmf.ink : dmf.text,
+                fontFamily: fonts.display,
+                fontWeight: 700,
+                fontSize: size.ui,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                transition: 'background-color 150ms, border-color 150ms, color 150ms',
+                [canHover]: { '&:hover': on ? { bgcolor: '#ffa565' } : not ? { bgcolor: '#7ad9ff' } : { borderColor: dmf.orange, color: dmf.orange } },
+              }}
+            >
+              {/* Without it: the name is struck through */}
+              <Box component="span" sx={{ textDecoration: not ? 'line-through' : 'none', textDecorationThickness: 2 }}>
+                {t}
+              </Box>
+              <Box component="span" sx={{ fontWeight: 600, opacity: 0.75 }}>
+                {counts[t]}
+              </Box>
+            </ButtonBase>
+          );
+        })}
+      </Box>
     </Box>
   );
 }
@@ -294,19 +324,25 @@ const linkButton = {
 
 export default function DeckGrid({ decks }: { decks: Deck[] }) {
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<Sort>('newest');
-  const [tags, setTags] = useState<DeckTag[]>([]);
-  const profiles = useDeckProfiles(decks);
-  const profilesReady = decks.every((d) => profiles[d.id]);
+  // Remembered across reloads (the grid only renders in the browser, once the decks are in)
+  const [sort, setSortState] = useState<Sort>(readDeckSort);
+  const setSort = (s: Sort) => {
+    setSortState(s);
+    saveDeckSort(s);
+  };
+  const [filters, setFilters] = useState<TagFilters>({});
+  const [match, setMatch] = useState<Match>('or');
+  const filtering = Object.keys(filters).length > 0;
+  const tagsOf = useMemo(() => new Map(decks.map((d) => [d.id, deckTags(d)])), [decks]);
   // Today's date, read after the page loads (null during the first render, which matches the built HTML)
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => setNow(Date.now()), []);
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(DECK_TAGS.map((t) => [t, 0])) as Record<DeckTag, number>;
-    for (const d of decks) for (const t of profiles[d.id]?.tags ?? []) c[t]++;
+    for (const d of decks) for (const t of tagsOf.get(d.id) ?? []) c[t]++;
     return c;
-  }, [decks, profiles]);
+  }, [decks, tagsOf]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -315,19 +351,25 @@ export default function DeckGrid({ decks }: { decks: Deck[] }) {
           (d) => d.title.toLowerCase().includes(q) || d.id.toLowerCase().includes(q),
         )
       : [...decks];
-    // A deck shows if it has any of the chosen tags
-    if (tags.length) list = list.filter((d) => profiles[d.id]?.tags.some((t) => tags.includes(t)));
+    if (filtering) list = list.filter((d) => matches(tagsOf.get(d.id) ?? [], filters, match));
     return sort === 'az' ? list.sort((a, b) => a.title.localeCompare(b.title)) : list; // decks arrive newest-first
-  }, [decks, query, sort, tags, profiles]);
+  }, [decks, query, sort, filters, match, filtering, tagsOf]);
 
   const suggestion = useMemo(
     () => (visible.length === 0 && query.trim() ? closest(query, decks, (d) => [d.title]) : null),
     [visible.length, query, decks],
   );
-  const toggleTag = (t: DeckTag) => setTags((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  const toggleTag = (t: DeckTag) =>
+    setFilters((cur) => {
+      const next = { ...cur };
+      const state = NEXT_STATE[cur[t] ?? 'off'];
+      if (state) next[t] = state;
+      else delete next[t];
+      return next;
+    });
   const clearAll = () => {
     setQuery('');
-    setTags([]);
+    setFilters({});
   };
   const q = query.trim();
 
@@ -342,31 +384,20 @@ export default function DeckGrid({ decks }: { decks: Deck[] }) {
           value={sort}
           onChange={(_, v: Sort | null) => v && setSort(v)}
           aria-label="Sort decks"
-          sx={{
-            '& .MuiToggleButton-root': {
-              px: 2,
-              fontFamily: fonts.display,
-              fontSize: size.ui,
-              fontWeight: 700,
-              letterSpacing: '0.08em',
-              color: dmf.textMuted,
-              borderColor: 'rgba(232,238,247,0.25)',
-            },
-            // Selected: orange, like every other control
-            '& .Mui-selected': { color: `${dmf.ink} !important`, bgcolor: `${dmf.orange} !important` },
-          }}
+          sx={segmented}
         >
           <ToggleButton value="newest">Newest</ToggleButton>
           <ToggleButton value="az">A–Z</ToggleButton>
         </ToggleButtonGroup>
       </Box>
-      {/* Its space is kept while the tags load, so the grid doesn't jump down */}
-      <Box sx={{ minHeight: 40, mb: 5 }}>{profilesReady ? <TagFilter counts={counts} selected={tags} onToggle={toggleTag} /> : <TagFilterSkeleton />}</Box>
+      <Box sx={{ mb: 5 }}>
+        <TagFilter counts={counts} filters={filters} match={match} onToggle={toggleTag} onMatch={setMatch} />
+      </Box>
 
       {visible.length === 0 ? (
         <Box role="status" sx={{ py: 6 }}>
           <Typography sx={{ color: dmf.text, mb: 1 }}>
-            {q ? `No decks match “${q}”${tags.length ? ` with ${tags.join(' or ')}` : ''}.` : `No decks use ${tags.join(' or ')}.`}
+            {q ? `No decks match “${q}”${filtering ? ` ${describeFilters(filters, match)}` : ''}.` : `No decks ${describeFilters(filters, match)}.`}
           </Typography>
           {suggestion && (
             <Typography sx={{ color: dmf.text, mb: 1 }}>
@@ -374,7 +405,7 @@ export default function DeckGrid({ decks }: { decks: Deck[] }) {
               <ButtonBase
                 onClick={() => {
                   setQuery(suggestion.title);
-                  setTags([]);
+                  setFilters({});
                 }}
                 sx={linkButton}
               >
@@ -384,7 +415,7 @@ export default function DeckGrid({ decks }: { decks: Deck[] }) {
             </Typography>
           )}
           <ButtonBase onClick={clearAll} sx={{ ...linkButton, mt: 1 }}>
-            {tags.length && q ? 'Clear search and filters' : tags.length ? 'Clear filters' : 'Clear search'}
+            {filtering && q ? 'Clear search and filters' : filtering ? 'Clear filters' : 'Clear search'}
           </ButtonBase>
         </Box>
       ) : (
@@ -397,7 +428,7 @@ export default function DeckGrid({ decks }: { decks: Deck[] }) {
           }}
         >
           {visible.map((deck, i) => (
-            <DeckTile key={deck.id} deck={deck} profile={profiles[deck.id]} now={now} position={i} />
+            <DeckTile key={deck.id} deck={deck} tags={tagsOf.get(deck.id) ?? []} now={now} position={i} />
           ))}
         </Box>
       )}

@@ -1,4 +1,5 @@
 import { deckNeighbours, isUnreleasedDeck, readDecksJson, type DeckLink } from './content';
+import type { DeckSort } from './deckSort';
 import { cardImageUrl, fetchText } from './fileServer';
 
 export type DeckList = {
@@ -32,8 +33,11 @@ function prettify(id: string) {
   return id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** Load decks/{id}.ydk from the file server (card ids + image URLs), or null if the deck doesn't exist. Card texts load later, on the page. */
-export async function getDeckList(id: string): Promise<DeckList | null> {
+/**
+ * Load decks/{id}.ydk from the file server (card ids + image URLs), or null if the deck doesn't
+ * exist. Card texts load later, on the page. `sort` sets the order of the previous / next links.
+ */
+export async function getDeckList(id: string, sort: DeckSort = 'newest'): Promise<DeckList | null> {
   if (!/^[\w-]+$/.test(id)) return null; // keep the path inside decks/
   if (await isUnreleasedDeck(id)) return null; // its update is dated in the future
 
@@ -46,7 +50,7 @@ export async function getDeckList(id: string): Promise<DeckList | null> {
   const images = Object.fromEntries(unique.map((c) => [c, cardImageUrl(c)]));
 
   // Title from decks.json when the deck is listed there
-  const [listed, { prev, next }] = await Promise.all([readDecksJson().then((decks) => decks.find((d) => d.id === id)), deckNeighbours(id)]);
+  const [listed, { prev, next }] = await Promise.all([readDecksJson().then((decks) => decks.find((d) => d.id === id)), deckNeighbours(id, sort)]);
 
   return { id, title: listed?.title ?? prettify(id), main, extra, side, images, prev, next };
 }
